@@ -344,7 +344,8 @@ def start_lambda_server(
         "y",
         "on",
     )
-    if args.without_sidecar or env_without_sidecar:
+    sidecar_disabled = bool(args.without_sidecar or env_without_sidecar)
+    if sidecar_disabled:
         logger.info(
             "without-sidecar set - events/results will not be delivered to the sidecar"
         )
@@ -355,7 +356,9 @@ def start_lambda_server(
     def get_context():
         jctxt = get_job_context()
         if jctxt is None or jctxt.job_id is None:
-            if not current_thread().name.startswith("Otel"):
+            # Without a sidecar, external calls outside an API call (e.g. pre-staging
+            # data) are expected to have no job context, so don't warn about it.
+            if not sidecar_disabled and not current_thread().name.startswith("Otel"):
                 logger.warning("missing job context in thread")
             return None
         return jctxt

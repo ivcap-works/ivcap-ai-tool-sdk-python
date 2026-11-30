@@ -190,3 +190,19 @@ def test_missing_job_context_still_warns_for_other_threads(
     context_provider = server_module.set_context.call_args.args[0]
     assert context_provider() is None
     logger.warning.assert_called_once_with("missing job context in thread")
+
+
+@pytest.mark.parametrize("env_value", ["1", "true", "yes"])
+def test_missing_job_context_does_not_warn_without_sidecar_env(
+    telemetry_startup, monkeypatch, env_value
+):
+    monkeypatch.setenv("IVCAP_WITHOUT_SIDECAR", env_value)
+    monkeypatch.setattr(
+        server_module, "current_thread", lambda: SimpleNamespace(name="worker-1")
+    )
+    logger = Mock()
+    _start([], logger=logger)
+
+    context_provider = server_module.set_context.call_args.args[0]
+    assert context_provider() is None
+    logger.warning.assert_not_called()
