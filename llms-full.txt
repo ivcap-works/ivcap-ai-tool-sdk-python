@@ -836,6 +836,15 @@ def model_info() -> dict:
     return {"model": _model_name, "weights": "v2"}
 ```
 
+This is different from readiness:
+
+- `ToolOptions.is_ready` gates one tool's `POST` endpoint
+- `start_lambda_server(..., on_startup=...)` can gate the whole service via `/_healtz`
+- `@ivcap_health_info` adds extra response data to `/_healtz`
+
+Health-info functions may be sync or async. They should be cheap to evaluate
+and should avoid returning secrets or other sensitive material.
+
 When ready, `GET /_healtz` returns:
 
 ```json
@@ -1772,6 +1781,16 @@ curl http://localhost:8090/_healtz
 The `version` value is resolved in this order: the `VERSION` environment variable, then `Service.version`, then `???`.
 
 `/_healtz` returns `503 Service Unavailable` while the service is not ready, for example until an `on_startup` function given to `start_lambda_server` has completed. A tool's own `is_ready` check does not affect `/_healtz`; it only gates that tool's endpoint. See [Tool Readiness](tool-functions.md#tool-readiness).
+
+Use `@ivcap_health_info` for structured, non-sensitive service metadata such as
+loaded model names, dataset versions, backend summaries, or cache state. It
+complements readiness rather than replacing it:
+
+- `on_startup` and service-level readiness gates control whether `/_healtz`
+  returns `200` or `503`
+- `ToolOptions.is_ready` controls whether one tool accepts `POST` requests
+- `@ivcap_health_info` enriches the `/_healtz` response body once the service
+  is ready
 
 Use this for Kubernetes readiness probes. For liveness probes, prefer a TCP check so that a slow model load does not cause the pod to be restarted.
 

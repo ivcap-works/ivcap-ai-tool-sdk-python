@@ -249,6 +249,16 @@ The `version` value is resolved in this order: the `VERSION` environment variabl
 
 `/_healtz` returns `503 Service Unavailable` while the service is not ready, for example until an `on_startup` function given to `start_lambda_server` has completed. A tool's own `is_ready` check does not affect `/_healtz`; it only gates that tool's endpoint. See [Tool Readiness](tool-functions.md#tool-readiness).
 
+Use `@ivcap_health_info` for structured, non-sensitive service metadata such as
+loaded model names, dataset versions, backend summaries, or cache state. It
+complements readiness rather than replacing it:
+
+- `on_startup` and service-level readiness gates control whether `/_healtz`
+  returns `200` or `503`
+- `ToolOptions.is_ready` controls whether one tool accepts `POST` requests
+- `@ivcap_health_info` enriches the `/_healtz` response body once the service
+  is ready
+
 Use this for Kubernetes readiness probes. For liveness probes, prefer a TCP check so that a slow model load does not cause the pod to be restarted.
 
 ## Best Practices

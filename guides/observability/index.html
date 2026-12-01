@@ -2133,6 +2133,16 @@ auto-detection. Exporter configuration remains environment-driven.</p>
 </code></pre></div>
 <p>The <code>version</code> value is resolved in this order: the <code>VERSION</code> environment variable, then <code>Service.version</code>, then <code>???</code>.</p>
 <p><code>/_healtz</code> returns <code>503 Service Unavailable</code> while the service is not ready, for example until an <code>on_startup</code> function given to <code>start_lambda_server</code> has completed. A tool's own <code>is_ready</code> check does not affect <code>/_healtz</code>; it only gates that tool's endpoint. See <a href="../tool-functions/#tool-readiness">Tool Readiness</a>.</p>
+<p>Use <code>@ivcap_health_info</code> for structured, non-sensitive service metadata such as
+loaded model names, dataset versions, backend summaries, or cache state. It
+complements readiness rather than replacing it:</p>
+<ul>
+<li><code>on_startup</code> and service-level readiness gates control whether <code>/_healtz</code>
+  returns <code>200</code> or <code>503</code></li>
+<li><code>ToolOptions.is_ready</code> controls whether one tool accepts <code>POST</code> requests</li>
+<li><code>@ivcap_health_info</code> enriches the <code>/_healtz</code> response body once the service
+  is ready</li>
+</ul>
 <p>Use this for Kubernetes readiness probes. For liveness probes, prefer a TCP check so that a slow model load does not cause the pod to be restarted.</p>
 <h2 id="best-practices">Best Practices<a class="headerlink" href="#best-practices" title="Permanent link">&para;</a></h2>
 <ol>
