@@ -162,9 +162,10 @@ def test_exporter_initialization_failure_does_not_stop_server(telemetry_startup)
         "OtelBatchLogRecordProcessor",
         "OtelBatchSpanRecordProcessor",
         "OtelPeriodicExportingMetricReader",
+        f"{server_module.STARTUP_THREAD_PREFIX}_0",
     ],
 )
-def test_missing_job_context_does_not_warn_for_otel_threads(
+def test_missing_job_context_does_not_warn_for_otel_and_startup_threads(
     telemetry_startup, monkeypatch, thread_name
 ):
     logger = Mock()

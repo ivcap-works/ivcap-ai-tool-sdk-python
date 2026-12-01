@@ -2,6 +2,6 @@
   "$schema": "urn:sd:schema:ai-tester.request.1",
   "call": {
     "method": "GET",
-    "url": "https://www.google.com"
+    "url": "https://httpbin.org/get"
   }
 }

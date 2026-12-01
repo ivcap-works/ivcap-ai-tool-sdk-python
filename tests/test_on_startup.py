@@ -162,6 +162,20 @@ def test_failed_hook_does_not_stop_server_responding(harness):
         assert c.get("/_healtz").status_code == 503
 
 
+def test_sync_hook_runs_on_named_startup_thread(harness):
+    names = []
+
+    def hook():
+        names.append(threading.current_thread().name)
+
+    _start(hook)
+    app = harness.call_args[0][0]
+    with TestClient(app) as c:
+        assert _wait_for(c, 200)
+    assert len(names) == 1
+    assert names[0].startswith(server_module.STARTUP_THREAD_PREFIX)
+
+
 def test_no_hook_means_ready_without_startup_status(harness):
     _start(None)
     app = harness.call_args[0][0]

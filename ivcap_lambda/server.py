@@ -10,7 +10,9 @@ import os
 import socket
 import sys
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from contextvars import copy_context
 from logging import Logger
 from signal import SIGTERM, signal
 from threading import current_thread
@@ -51,6 +53,10 @@ from .version import get_version, resolve_service_version
 
 # shutdown pod cracefully
 signal(SIGTERM, lambda _1, _2: sys.exit(0))
+
+# Name prefix of the thread running a sync `on_startup` hook. Like the "Otel"
+# threads, it never has a job context, so missing-job-context warnings are suppressed.
+STARTUP_THREAD_PREFIX = "IvcapStartup"
 
 _app = FastAPI(
     docs_url="/api",
@@ -358,7 +364,12 @@ def start_lambda_server(
         if jctxt is None or jctxt.job_id is None:
             # Without a sidecar, external calls outside an API call (e.g. pre-staging
             # data) are expected to have no job context, so don't warn about it.
-            if not sidecar_disabled and not current_thread().name.startswith("Otel"):
+            # Startup hooks never have a job context either.
+            thread_name = current_thread().name
+            if (
+                not thread_name.startswith(STARTUP_THREAD_PREFIX)
+                and not (sidecar_disabled or thread_name.startswith("Otel"))
+            ):
                 logger.warning("missing job context in thread")
             return None
         return jctxt
@@ -397,8 +408,17 @@ def start_lambda_server(
                 if asyncio.iscoroutinefunction(on_startup):
                     await on_startup()
                 else:
-                    # run sync startup code off the event loop so /_healtz keeps answering
-                    await asyncio.to_thread(on_startup)
+                    # run sync startup code off the event loop so /_healtz keeps answering,
+                    # on a dedicated named thread (copying context as asyncio.to_thread does)
+                    pool = ThreadPoolExecutor(
+                        max_workers=1, thread_name_prefix=STARTUP_THREAD_PREFIX
+                    )
+                    try:
+                        await asyncio.get_running_loop().run_in_executor(
+                            pool, copy_context().run, on_startup
+                        )
+                    finally:
+                        pool.shutdown(wait=False)
             except asyncio.CancelledError:
                 # shutdown while loading: not a failure, just stop
                 raise
