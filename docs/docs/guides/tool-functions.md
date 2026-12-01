@@ -245,6 +245,15 @@ def model_info() -> dict:
     return {"model": _model_name, "weights": "v2"}
 ```
 
+This is different from readiness:
+
+- `ToolOptions.is_ready` gates one tool's `POST` endpoint
+- `start_lambda_server(..., on_startup=...)` can gate the whole service via `/_healtz`
+- `@ivcap_health_info` adds extra response data to `/_healtz`
+
+Health-info functions may be sync or async. They should be cheap to evaluate
+and should avoid returning secrets or other sensitive material.
+
 When ready, `GET /_healtz` returns:
 
 ```json

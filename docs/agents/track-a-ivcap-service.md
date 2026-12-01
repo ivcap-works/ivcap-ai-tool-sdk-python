@@ -295,7 +295,76 @@ def safe(req: MyRequest) -> MyResult:
 - Other exceptions → `500 Internal Server Error`
 - Pydantic validation failures → `422 Unprocessable Entity` (before function runs)
 
-### 12. Start the Server
+### 12. Service Startup Hooks and Readiness
+
+For one-off service initialisation that should happen once per process — for
+example loading a model into memory, warming a cache, pre-staging reference
+data, or checking connectivity to a required dependency — use the
+`on_startup` parameter of `start_lambda_server(...)`:
+
+```python
+_model = None
+
+
+def load_model() -> None:
+    global _model
+    _model = load_model_from_disk_or_network()
+
+
+if __name__ == "__main__":
+    start_lambda_server(service, on_startup=load_model)
+```
+
+Async hooks are supported too:
+
+```python
+async def warm_remote_index() -> None:
+    await my_async_client.refresh()
+
+
+if __name__ == "__main__":
+    start_lambda_server(service, on_startup=warm_remote_index)
+```
+
+Behavior:
+
+- The hook runs once when the server starts.
+- `GET /_healtz` returns `503 Service Unavailable` until the hook completes.
+- If the hook raises, the error is logged, the service stays not ready, and
+  `/_healtz` includes the startup failure information.
+- Sync hooks run off the event loop so the server can keep answering `/_healtz`
+  while startup work is in progress.
+
+This is a **service-level readiness gate**. It is distinct from a tool's own
+`ToolOptions.is_ready`:
+
+- `on_startup` gates the whole service via `/_healtz`
+- `ToolOptions.is_ready` gates one specific tool's `POST` endpoint and does
+  **not** affect `/_healtz`
+
+To publish structured health metadata on `GET /_healtz`, mark a function with
+`@ivcap_health_info`:
+
+```python
+from ivcap_lambda import ivcap_health_info
+
+
+@ivcap_health_info
+def model_info() -> dict:
+    return {"model": "resnet-50", "weights": "v2"}
+```
+
+Rules of thumb:
+
+- Return a `dict` or a Pydantic model.
+- Keep the information non-sensitive and cheap to compute.
+- Use it for operational metadata such as loaded model names, dataset
+  versions, backend status summaries, or cache state.
+- It complements readiness: `on_startup` / readiness gates decide whether
+  `/_healtz` is `200` or `503`, while `@ivcap_health_info` enriches the body
+  once the service is ready.
+
+### 13. Start the Server
 
 ```python
 if __name__ == "__main__":
@@ -310,12 +379,18 @@ if __name__ == "__main__":
 --without-telemetry          Force-disable OpenTelemetry instrumentation
 --with-mcp                   Enable MCP endpoint at /mcp
 --with-mcp-stdio             Run as an MCP server over stdio instead of HTTP (for Claude Desktop/Cline)
+--without-sidecar            Silently drop event/result delivery to the sidecar
+                              (also: IVCAP_WITHOUT_SIDECAR=1)
 --list-services              List the names of all registered services/tools and exit
 --print-tool-description     Print tool description JSON and exit
 --print-service-description  Print service description JSON and exit
 --service-name NAME          Override the service name used in --print-service-description
                               (defaults to "<service.name>-<tool-name-with-dashes>")
 ```
+
+`--without-sidecar` (alias: `--test-without-sidecar`) is useful for local
+development or test runs where no IVCAP sidecar is reachable. It disables
+event/result delivery to the sidecar without breaking the rest of the service.
 
 ## Async (Try-Later) Protocol
 

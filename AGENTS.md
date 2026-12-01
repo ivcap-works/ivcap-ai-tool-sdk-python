@@ -58,6 +58,9 @@ ivcap-service  (batch + base primitives)
 7. **Call `logging_init()` once** at module level before any loggers
 8. **Don't mutate module-level state** per job — tools may run concurrently (true for both REST and MCP invocations)
 9. **Convert local file-path parameters to artifact URNs.** Any request field that assumed the calling user had a file available on a shared/local filesystem (e.g. `fasta_path: str`) must be renamed to an artifact URN field (`fasta_urn: str`) and resolved via `jobCtxt.ivcap.get_artifact(fasta_urn)` — not opened directly. See [Track A §9a](https://github.com/ivcap-works/ivcap-ai-tool-sdk-python/blob/main/docs/agents/track-a-ivcap-service.md#9a-converting-local-file-path-parameters-to-artifact-urns) for the pattern, including a `urn:file://demo_data/...` fallback that still works for local testing without a platform connection. Full artifact API: [ivcap-client SDK AGENTS.md](https://github.com/ivcap-works/ivcap-client-sdk-python/blob/main/AGENTS.md) / [Working with Artifacts guide](https://ivcap-works.github.io/ivcap-client-sdk-python/guides/artifacts/).
+10. **Use `on_startup` for one-off service initialisation that gates readiness.** `start_lambda_server(service, on_startup=...)` accepts a sync or async callable run after the HTTP server starts; `GET /_healtz` returns `503` until it completes. Use this for model loading, pre-staging data, warming caches, etc. This is a *service-level* readiness gate and is distinct from per-tool `ToolOptions.is_ready`.
+11. **Use `--without-sidecar` / `IVCAP_WITHOUT_SIDECAR=1` for local/test runs without a reachable sidecar.** This silently disables event/result delivery to the sidecar while leaving the service otherwise usable. It is especially useful together with `--test-file` and for startup/pre-staging code that should not fail just because no sidecar is present.
+12. **Use `@ivcap_health_info` to publish structured service health details.** Functions marked with this decorator return a dict or Pydantic model whose entries are merged into `GET /_healtz` once the service is ready. Use it for non-sensitive operational metadata such as loaded model names, dataset versions, cache state, or backend connectivity summaries.
 
 ## Key Symbols Summary
 
@@ -70,6 +73,8 @@ ivcap-service  (batch + base primitives)
 | `logging_init` | `ivcap_lambda` | Initialise structured logging | All |
 | `get_event_reporter` | `ivcap_lambda` | Get `EventReporter` for current thread | All |
 | `get_job_id` | `ivcap_lambda` | Get job ID for current thread | All |
+| `add_health_route` / `/_healtz` | `ivcap_lambda.health_handler` | Service-level readiness/health endpoint; used by `on_startup` gating | IVCAP-focused |
+| `ivcap_health_info` | `ivcap_lambda.health_handler` | Decorator to add dict/Pydantic health info into `GET /_healtz` | IVCAP-focused |
 | `register_mcp` | `ivcap_lambda.mcp` | Mount the MCP Streamable-HTTP server onto a FastAPI app programmatically | MCP |
 | `run_mcp_stdio` | `ivcap_lambda.mcp` | Run the MCP server over stdio programmatically | MCP |
 | `Service` | `ivcap_service` | Service metadata | All (minimal for MCP-only) |
