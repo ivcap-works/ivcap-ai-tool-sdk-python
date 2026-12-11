@@ -6,6 +6,7 @@
 """Tests for the --test-file and --test-without-sidecar CLI flags."""
 
 import importlib.util
+import io
 import json
 from pathlib import Path
 from unittest.mock import Mock
@@ -80,9 +81,17 @@ def test_run_test_file_rejects_unsupported_content_type(tmp_path):
         server_module.run_test_file(path, builder_module.tools[0])
 
 
-def test_test_file_flag_runs_tool_and_skips_server(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("use_stdin", [False, True])
+def test_test_file_flag_runs_tool_and_skips_server(
+    tmp_path, monkeypatch, capsys, use_stdin
+):
     _register_echo_tool()
     path = _write_job(tmp_path, text="via cli")
+    if use_stdin:
+        monkeypatch.setattr(
+            server_module.sys, "stdin", io.StringIO(Path(path).read_text())
+        )
+        path = "-"
     monkeypatch.setattr(server_module, "get_fast_app", FastAPI)
     monkeypatch.setattr(server_module, "otel_instrument", Mock())
     monkeypatch.setattr(server_module, "init_openobserve_from_env", Mock())

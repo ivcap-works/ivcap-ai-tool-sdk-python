@@ -79,11 +79,14 @@ def run_test_file(path: str, tool: ToolDescription) -> None:
     `--test-file`: `id`, `in-content-type` and `in-content`.
 
     Args:
-        path (str): path to the job JSON file
+        path (str): path to the job JSON file, or `-` to read from stdin
         tool (ToolDescription): the registered tool to execute
     """
-    with open(path) as f:
-        job = json.load(f)
+    if path == "-":
+        job = json.load(sys.stdin)
+    else:
+        with open(path) as f:
+            job = json.load(f)
     job_id = job.get("id", "unknown_job_id")
     ct = job["in-content-type"]
     if ct != "application/json":
@@ -260,7 +263,8 @@ def start_lambda_server(
         type=str,
         help=(
             "Run the first tool on a job file (ivcap-service format with 'id', "
-            "'in-content-type' and 'in-content') and print the result, then exit"
+            "'in-content-type' and 'in-content') and print the result, then exit; "
+            "use '-' to read from stdin"
         ),
     )
     parser.add_argument(

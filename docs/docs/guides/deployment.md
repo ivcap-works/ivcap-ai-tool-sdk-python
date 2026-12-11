@@ -94,7 +94,7 @@ ivcap service register service.json
 --with-telemetry             Force-enable OpenTelemetry instrumentation
 --without-telemetry          Force-disable OpenTelemetry instrumentation
 --with-mcp                   Expose an MCP endpoint at /mcp
---test-file PATH             Run the first tool on a job file (ivcap-service format) and exit
+--test-file PATH             Run the first tool on a job file (ivcap-service format) and exit; use - for stdin
 --without-sidecar            Silently drop event/result delivery to the sidecar (also: IVCAP_WITHOUT_SIDECAR=1)
 --list-services              List the names of all registered services/tools and exit
 --print-tool-description     Print the tool description JSON and exit
