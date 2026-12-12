@@ -1230,14 +1230,14 @@ files = [
 
 [[package]]
 name = "ivcap-client"
-version = "0.47.18"
+version = "0.47.31"
 description = "A client library for accessing an IVCAP cluster"
 optional = false
 python-versions = "<4.0,>=3.11"
 groups = ["main"]
 files = [
-    {file = "ivcap_client-0.47.18-py3-none-any.whl", hash = "sha256:2993dbffaa32f0da2b125a95cb2a27859371255deacbe0ee2ebad36e64ebd663"},
-    {file = "ivcap_client-0.47.18.tar.gz", hash = "sha256:c4c1a3ee9b3035a011914e44562def2dd6c7f815b23dc94fb2a158fd905c2602"},
+    {file = "ivcap_client-0.47.31-py3-none-any.whl", hash = "sha256:fe331772075f4d4c363eb4c3c1fb3a4beee466dfe9179578824e483aa106d7f7"},
+    {file = "ivcap_client-0.47.31.tar.gz", hash = "sha256:e6669e87862033998471418ebf2e2309a44c1efd84f9e4e0cbb8571863d9887e"},
 ]
 
 [package.dependencies]
@@ -1253,20 +1253,20 @@ yarl = ">=1.22.0"
 
 [[package]]
 name = "ivcap-service"
-version = "0.7.8"
+version = "0.7.12"
 description = "SDK library for building services for the IVCAP platform"
 optional = false
 python-versions = "<4.0,>=3.11"
 groups = ["main"]
 files = [
-    {file = "ivcap_service-0.7.8-py3-none-any.whl", hash = "sha256:bf65c7862081d8b92fb47c8341af16bf27a295a35f6dfb10f96a2668777247d1"},
-    {file = "ivcap_service-0.7.8.tar.gz", hash = "sha256:d389f060b225ee03df6e2f74dd7a1f1e4c02f72af8d29b1ee17915c44999658c"},
+    {file = "ivcap_service-0.7.12-py3-none-any.whl", hash = "sha256:254a7c5289949d759e697622be170c87b55dc2eb0db7f6a68e61f1dbefc53c5b"},
+    {file = "ivcap_service-0.7.12.tar.gz", hash = "sha256:30abae51f436a222d92a38b1e5a12c419da2cc7eccdd45767490345b88526da3"},
 ]
 
 [package.dependencies]
 cachetools = ">=5.5.2,<6.0.0"
 httpx = ">=0.28.1,<0.29.0"
-ivcap-client = ">=0.47.18,<0.48.0"
+ivcap-client = ">=0.47.28,<0.48.0"
 opentelemetry-distro = ">=0.57b0"
 opentelemetry-exporter-otlp = ">=1.36.0"
 opentelemetry-instrumentation-httpx = ">=0.57b0"
@@ -3693,4 +3693,4 @@ mcp = ["mcp"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<4.0"
-content-hash = "910f4b3871503a470c5032452ce5886b2ab8de4d9861c83d6b0a28f7a7e0e9b2"
+content-hash = "3f3249dfa1986cc4419f2b3695808fa750c5a497f71ed315795709d8cb712838"
