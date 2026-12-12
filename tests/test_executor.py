@@ -76,6 +76,26 @@ def test_execute_sync_function_raises_value_error_returns_execution_error():
     assert result.traceback is not None
 
 
+def test_execute_input_error_has_no_traceback_and_is_not_logged_as_failure(caplog):
+    from ivcap_service import InputError
+    from ivcap_service.types import ParameterExecutionError
+
+    def fn(data: _Data) -> _Data:
+        raise InputError("no such thing", parameter="value")
+
+    executor = Executor(fn, opts=None)
+
+    with caplog.at_level("INFO"):
+        result = asyncio.run(_run_and_get(executor, _Data(value=1)))
+
+    assert isinstance(result, ParameterExecutionError)
+    assert result.type == "InputError"
+    assert result.parameter == "value"
+    assert result.traceback is None
+    assert not [r for r in caplog.records if r.levelname in ("ERROR", "WARNING")
+                and "no such thing" in r.getMessage()]
+
+
 def test_execute_async_function_success():
     async def fn(data: _Data) -> _Data:
         await asyncio.sleep(0)

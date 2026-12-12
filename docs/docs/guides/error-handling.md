@@ -6,24 +6,43 @@ Lambda tool functions are executed in a thread pool inside a `try/except` block.
 
 Any exception raised from your tool function is automatically converted to an error response:
 
-- **`ValueError`** → `400 Bad Request` with `{"message": "...", "code": 400}`
-- **Any other exception** → `500 Internal Server Error` with `{"$schema": "urn:ivcap:schema.ai-tool.error.1", "message": "...", "traceback": "..."}`
+- **`InputError`** (from `ivcap_service`) → `400 Bad Request`. Use it when the caller's request is wrong. It is logged at `INFO`, carries no traceback, and can name the offending `parameter`.
+- **Any other exception** → `500 Internal Server Error`, logged at `ERROR`, with the traceback.
+
+Both return the same body as every other IVCAP service
+(see "Error Results" in the ivcap-service error handling guide):
+
+```json
+{"$schema": "urn:ivcap:schema.service.error.1", "error": "...", "type": "InputError",
+ "category": "invalid_request", "parameter": "divisor", "message": "..."}
+```
+
+`message` is a deprecated copy of `error`, kept for older clients; `code` is gone
+(the HTTP status carries it). The status is derived from `category`
+(`invalid_request` → 400, `execution_failed` → 500).
 
 ```python
+from ivcap_service import InputError
+
 @ivcap_lambda("/divide")
 def divide(req: DivideRequest) -> DivideResult:
     """Divide two numbers"""
     if req.divisor == 0:
-        raise ValueError("divisor must not be zero")  # → 400
+        raise InputError("divisor must not be zero", parameter="divisor")  # → 400
     return DivideResult(result=req.dividend / req.divisor)
 ```
+
+!!! warning "Deprecated: `ValueError`"
+    A plain `ValueError` is still answered with `400`, for backward
+    compatibility, but a warning is logged. Raise `InputError` instead - a
+    `ValueError` can just as well be a bug in your code.
 
 ## Reporting Errors via Events
 
 For errors that occur inside a named step, report them through the event system so the IVCAP platform can track what went wrong:
 
 ```python
-from ivcap_service import JobContext
+from ivcap_service import InputError, JobContext
 from ivcap_service.events import GenericErrorEvent
 import traceback
 
@@ -36,7 +55,7 @@ def process(req: ProcessRequest, jobCtxt: JobContext) -> ProcessResult:
             step.finished(f"Loaded {len(data)} records")
         except FileNotFoundError as e:
             step.error(e)  # marks step as failed
-            raise ValueError(f"Data source not found: {req.source}") from e
+            raise InputError(f"Data source not found: {req.source}", parameter="source") from e
 
     with jobCtxt.report.step("process", "Processing") as step:
         try:
@@ -107,15 +126,15 @@ Pydantic validation errors result in a `422 Unprocessable Entity` response from 
 | Situation | HTTP Status | Body |
 |-----------|-------------|------|
 | Pydantic validation fails | `422` | FastAPI validation error |
-| `ValueError` raised | `400` | `{"message": "...", "code": 400}` |
-| Other exception raised | `500` | `{"$schema": "...", "message": "...", "traceback": "..."}` |
+| `InputError` raised (or deprecated `ValueError`) | `400` | error document, `category: invalid_request`, no traceback |
+| Other exception raised | `500` | error document, `category: execution_failed`, with `traceback` |
 | Job still running | `204` | _(empty, Location + Retry-Later headers)_ |
 | Job ID not found or expired | `404` | _(plain text message)_ |
 | Job completed successfully | `200` | _(result model JSON)_ |
 
 ## Best Practices
 
-1. **Raise `ValueError` for user errors** — bad input that the user should fix
+1. **Raise `InputError` for user errors** — bad input that the user should fix
 2. **Raise other exceptions for system errors** — unexpected failures the user can't fix
 3. **Use steps to track where failures occur** — `step.error(e)` marks the step as failed on the platform
 4. **Log the exception at `ERROR` level** — before re-raising, so it appears in logs

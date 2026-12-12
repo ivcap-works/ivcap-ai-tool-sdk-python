@@ -73,12 +73,17 @@ def test_run_test_file_executes_tool_and_prints_result(tmp_path, capsys):
     assert out["echo"] == "hello"
 
 
-def test_run_test_file_rejects_unsupported_content_type(tmp_path):
+def test_run_test_file_rejects_unsupported_content_type(tmp_path, capsys):
     _register_echo_tool()
     path = _write_job(tmp_path, content_type="text/plain")
 
-    with pytest.raises(ValueError, match="cannot handle content-type"):
+    with pytest.raises(SystemExit) as exc:
         server_module.run_test_file(path, builder_module.tools[0])
+
+    assert exc.value.code == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["$schema"] == "urn:ivcap:schema.service.error.1"
+    assert "cannot handle content-type" in out["error"]
 
 
 @pytest.mark.parametrize("use_stdin", [False, True])
@@ -126,7 +131,7 @@ def test_test_without_sidecar_flag_disables_delivery(tmp_path, monkeypatch):
     monkeypatch.setattr(server_module, "init_openobserve_from_env", Mock())
     monkeypatch.setattr(server_module, "set_event_reporter_factory", Mock())
     monkeypatch.setattr(server_module, "set_context", Mock())
-    monkeypatch.setattr(server_module, "run_test_file", Mock())
+    monkeypatch.setattr(server_module, "run_job_file_on_tool", Mock(return_value=0))
 
     service = Service(
         name="Test File",
@@ -196,5 +201,85 @@ def test_example_tool_consume_cpu_error_job_file(tmp_path, example_tool, capsys)
 
     assert exc.value.code == 1
     out = json.loads(capsys.readouterr().out)
-    assert out["jschema"] == "urn:ivcap:schema.service.error.1"
+    assert out["$schema"] == "urn:ivcap:schema.service.error.1"
     assert "Traceback" in out["traceback"]
+
+
+def _start_with(argv, monkeypatch):
+    monkeypatch.setattr(server_module, "get_fast_app", FastAPI)
+    monkeypatch.setattr(server_module, "otel_instrument", Mock())
+    monkeypatch.setattr(server_module, "init_openobserve_from_env", Mock())
+    monkeypatch.setattr(server_module, "set_event_reporter_factory", Mock())
+    monkeypatch.setattr(server_module, "set_context", Mock())
+    monkeypatch.setattr(server_module, "_bind_listen_socket", Mock())
+    run_server = Mock()
+    monkeypatch.setattr(server_module.uvicorn.Server, "run", run_server)
+    service = Service(
+        name="Test File",
+        version="1.0.0",
+        contact=ServiceContact(name="Test", email="test@example.com"),
+    )
+    server_module.start_lambda_server(
+        service, custom_args=lambda parser: parser.parse_args(argv)
+    )
+    return run_server
+
+
+def test_request_file_plain_request_to_result_file(tmp_path, monkeypatch, capsys):
+    _register_echo_tool()
+    req = tmp_path / "req.json"
+    req.write_text(json.dumps({"text": "plain"}))
+    out = tmp_path / "out.json"
+
+    run_server = _start_with(
+        ["--request-file", str(req), "--result-file", str(out)], monkeypatch
+    )
+
+    run_server.assert_not_called()
+    assert json.loads(out.read_text())["echo"] == "plain"
+    assert capsys.readouterr().out == ""
+
+
+def test_request_file_invalid_request_exits_2_with_error_json(
+    tmp_path, monkeypatch, capsys
+):
+    _register_echo_tool()
+    req = tmp_path / "req.json"
+    req.write_text(json.dumps({"wrong": 1}))
+
+    with pytest.raises(SystemExit) as exc:
+        _start_with(["--request-file", str(req)], monkeypatch)
+
+    assert exc.value.code == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["$schema"] == "urn:ivcap:schema.service.error.1"
+    assert out["parameter"] == "text"
+
+
+def test_request_file_missing_file_exits_2_with_error_in_result_file(
+    tmp_path, monkeypatch
+):
+    _register_echo_tool()
+    out = tmp_path / "out.json"
+
+    with pytest.raises(SystemExit) as exc:
+        _start_with(
+            ["--request-file", str(tmp_path / "nope.json"), "--result-file", str(out)],
+            monkeypatch,
+        )
+
+    assert exc.value.code == 2
+    err = json.loads(out.read_text())
+    assert err["type"] == "InvalidRequestFile"
+
+
+def test_request_file_disables_sidecar(tmp_path, monkeypatch):
+    _register_echo_tool()
+    req = tmp_path / "req.json"
+    req.write_text(json.dumps({"text": "x"}))
+    disable = Mock()
+    monkeypatch.setattr(server_module, "set_sidecar_delivery_disabled", disable)
+
+    _start_with(["--request-file", str(req)], monkeypatch)
+
+    disable.assert_called_once_with(True)

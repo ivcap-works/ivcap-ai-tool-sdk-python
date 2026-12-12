@@ -279,10 +279,12 @@ async def async_process(req: MyRequest) -> MyResult:
 ### 11. Error Handling
 
 ```python
+from ivcap_service import InputError
+
 @ivcap_lambda("/safe")
 def safe(req: MyRequest) -> MyResult:
     if not req.param1:
-        raise ValueError("param1 must not be empty")  # → 400 Bad Request
+        raise InputError("param1 must not be empty", parameter="param1")  # → 400 Bad Request
     try:
         result = risky_operation(req)
     except Exception as e:
@@ -291,7 +293,7 @@ def safe(req: MyRequest) -> MyResult:
     return MyResult(result=result, count=1)
 ```
 
-- `ValueError` → `400 Bad Request`
+- `ivcap_service.InputError` → `400 Bad Request` (no traceback; a plain `ValueError` still works but is deprecated)
 - Other exceptions → `500 Internal Server Error`
 - Pydantic validation failures → `422 Unprocessable Entity` (before function runs)
 

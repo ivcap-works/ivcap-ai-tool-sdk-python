@@ -15,9 +15,11 @@ TestClient, covering:
  - ValueError vs. generic Exception error-model mapping
 """
 
+import json
 import time
 
 import pytest
+from ivcap_service import ExecutionError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from ivcap_service import JobContext, with_schema
@@ -124,9 +126,8 @@ def test_post_job_honours_incoming_job_id_header():
 
 def test_post_job_value_error_returns_400():
     """`_return_job_result` maps a `ValueError` raised in a tool function to
-    a 400 Bad Request with an `ErrorModel` body (no traceback leaked), by
-    comparing `el.type` - the string class name (e.g. "ValueError")
-    produced by `Executor` - against `ValueError.__name__`.
+    a 400 Bad Request (no traceback leaked). This is deprecated in favour of
+    `InputError`: it still works but logs a warning.
     """
     app = _new_app()
 
@@ -141,7 +142,43 @@ def test_post_job_value_error_returns_400():
     assert resp.status_code == 400
     body = resp.json()
     assert "bad input: hi" in body["message"]
+    assert body["category"] == "invalid_request"
     assert "traceback" not in body
+
+
+@pytest.mark.parametrize("parameter", [None, "text"])
+def test_post_job_input_error_returns_400_without_traceback(parameter, caplog):
+    """`InputError` is the explicit "the caller's request is wrong" signal:
+    400, the message (and parameter, if named), no traceback, INFO log."""
+    from ivcap_service import InputError
+
+    app = _new_app()
+
+    def fail(req: _Req) -> _Res:
+        """Always rejects"""
+        raise InputError(f"unknown text: {req.text}", parameter=parameter)
+
+    add_tool_api_route(app, "/fail", fail, opts=ToolOptions())
+
+    client = TestClient(app)
+    with caplog.at_level("INFO"):
+        resp = client.post("/fail", json={"text": "hi"})
+
+    assert resp.status_code == 400
+    body = resp.json()
+    assert body["error"] == body["message"] == "unknown text: hi"
+    assert body["$schema"] == "urn:ivcap:schema.service.error.1"
+    assert body["type"] == "InputError"
+    assert body["category"] == "invalid_request"
+    assert "code" not in body
+    assert "traceback" not in body
+    if parameter is None:
+        assert "parameter" not in body
+    else:
+        assert body["parameter"] == parameter
+    recs = [r for r in caplog.records if "input error" in r.getMessage()]
+    assert recs and all(r.levelname == "INFO" for r in recs)
+    assert not [r for r in caplog.records if "while executing" in r.getMessage()]
 
 
 def test_post_job_generic_exception_returns_500():
@@ -158,6 +195,9 @@ def test_post_job_generic_exception_returns_500():
     assert resp.status_code == 500
     body = resp.json()
     assert "boom" in body["message"]
+    assert body["error"] == "boom"
+    assert body["$schema"] == "urn:ivcap:schema.service.error.1"  # not "jschema"
+    assert body["category"] == "execution_failed"
     assert "traceback" in body
 
 
@@ -189,6 +229,69 @@ def test_post_job_respond_async_defers_and_get_job_polls_result():
         time.sleep(0.05)
     assert poll.status_code == 200
     assert poll.json()["output"] == "HI"
+
+
+@pytest.mark.parametrize(
+    ("exc_factory", "status_code", "has_traceback"),
+    [
+        (lambda: __import__("ivcap_service").InputError("nope", parameter="text"), 400, False),
+        (lambda: RuntimeError("boom"), 500, True),
+    ],
+)
+def test_async_failure_is_reported_when_polling_job(
+    exc_factory, status_code, has_traceback
+):
+    """With `Prefer: respond-async` (or a `max_wait_time` that expires) the POST
+    answers `204` and the failure only shows up on `GET .../jobs/{id}`; that
+    path must map errors the same way as a synchronous failure."""
+    app = _new_app()
+
+    def fail(req: _Req) -> _Res:
+        """Always fails"""
+        raise exc_factory()
+
+    add_tool_api_route(app, "/fail", fail, opts=ToolOptions())
+
+    client = TestClient(app)
+    resp = client.post("/fail", json={"text": "hi"}, headers={"Prefer": "respond-async"})
+    assert resp.status_code == 204
+    job_id = resp.headers["location"].rsplit("/", 1)[-1]
+
+    for _ in range(50):
+        poll = client.get(f"/fail/jobs/{job_id}")
+        if poll.status_code != 204:
+            break
+        time.sleep(0.05)
+
+    assert poll.status_code == status_code
+    body = poll.json()
+    assert ("traceback" in body) is has_traceback
+    if status_code == 400:
+        assert body["parameter"] == "text"
+        assert body["message"] == "nope"
+
+
+def test_value_error_is_deprecated_as_bad_request(caplog):
+    app = _new_app()
+
+    def fail(req: _Req) -> _Res:
+        """Always fails"""
+        raise ValueError("bad")
+
+    add_tool_api_route(app, "/fail", fail, opts=ToolOptions())
+    with caplog.at_level("WARNING"):
+        resp = TestClient(app).post("/fail", json={"text": "hi"})
+    assert resp.status_code == 400
+    assert any("deprecated" in r.getMessage() for r in caplog.records)
+
+
+def test_error_result_without_traceback_does_not_break_the_response():
+    from ivcap_lambda.builder import _return_job_result
+
+    resp = _return_job_result(ExecutionError(error="e", type="Custom"), "j1")
+    assert resp.status_code == 500
+    body = json.loads(resp.body)
+    assert body["error"] == "e" and "traceback" not in body
 
 
 def test_get_job_unknown_job_returns_404():

@@ -11,6 +11,7 @@ from typing import Any, TypeVar
 
 from fastapi import FastAPI, Request, Response, status
 from ivcap_service import (
+    ErrorCategory,
     ExecutionError,
     IvcapResult,
     ToolDefinition,
@@ -27,15 +28,24 @@ from .health_handler import NotReadyYet, not_ready_http_error
 from .utils import get_public_url_prefix, get_title_from_path
 
 
-class ErrorModel(BaseModel):
-    message: str
-    code: int
+def http_status_for(error: ExecutionError) -> int:
+    """HTTP status for an error result, derived from its `category`."""
+    if error.category == ErrorCategory.INVALID_REQUEST:
+        return status.HTTP_400_BAD_REQUEST
+    return status.HTTP_500_INTERNAL_SERVER_ERROR
 
 
-class ExecutionErrorModel(BaseModel):
-    jschema: str = Field("urn:ivcap:schema.ai-tool.error.1", alias="$schema")
-    message: str
-    traceback: str
+def error_response_body(error: ExecutionError) -> dict[str, Any]:
+    """JSON body for an error result: the shared `ExecutionError` shape.
+
+    Caller errors (`invalid_request`) never include a traceback. `message` is a
+    deprecated duplicate of `error`, kept for clients of earlier releases.
+    """
+    body = error.model_dump(by_alias=True, exclude_none=True, mode="json")
+    if error.category == ErrorCategory.INVALID_REQUEST:
+        body.pop("traceback", None)
+    body["message"] = error.error
+    return body
 
 
 JOB_URN_PREFIX = "urn:ivcap:job:"
@@ -227,10 +237,8 @@ def _add_do_job_route(
                 },
             },
         },
-        400: {
-            "model": ErrorModel,
-        },
-        # 400: {"model": Error}, 401: {"model": Error}, 429: {"model": Error}},
+        400: {"model": ExecutionError},
+        500: {"model": ExecutionError},
     }
     app.add_api_route(
         path_prefix,
@@ -271,9 +279,8 @@ def _add_get_job_route(
             )
 
     responses = {
-        400: {
-            "model": ErrorModel,
-        },
+        400: {"model": ExecutionError},
+        500: {"model": ExecutionError},
     }
     path = "/jobs/" + "{job_id}"
     if path_prefix != "/":
@@ -300,16 +307,9 @@ def _return_job_result(el, job_id):
             headers=h,
         )
     elif isinstance(el, ExecutionError):
-        if el.type == ValueError.__name__:
-            m = ErrorModel(message=el.error, code=400)
-            status_code = status.HTTP_400_BAD_REQUEST
-        else:
-            m = ExecutionErrorModel(message=el.error, traceback=el.traceback)
-            status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
-
         return Response(
-            status_code=status_code,
-            content=m.model_dump_json(indent=2),
+            status_code=http_status_for(el),
+            content=json.dumps(error_response_body(el), indent=2),
             media_type="application/json",
             headers=h,
         )

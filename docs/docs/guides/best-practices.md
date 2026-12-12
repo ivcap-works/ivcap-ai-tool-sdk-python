@@ -175,7 +175,7 @@ def test_analyse_basic():
 - **Never log authorization headers or tokens** at `INFO` or `DEBUG` level
 - **Validate all user inputs** with Pydantic constraints before processing
 - **Use `SecretMgrClient`** (from `ivcap_service`) for secrets rather than environment variables where possible
-- **Don't expose internal error details** in `ValueError` messages shown to users
+- **Don't expose internal error details** in `InputError` messages shown to users
 
 ## Common Pitfalls
 

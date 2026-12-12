@@ -95,6 +95,9 @@ ivcap service register service.json
 --without-telemetry          Force-disable OpenTelemetry instrumentation
 --with-mcp                   Expose an MCP endpoint at /mcp
 --test-file PATH             Run the first tool on a job file (ivcap-service format) and exit; use - for stdin
+--request-file PATH          Run the first tool on a plain request (just the input model's JSON) and exit;
+                              use - for stdin. No sidecar. Exit code: 0 ok, 1 failed, 2 invalid request
+--result-file PATH           With --test-file/--request-file: write the result (or error JSON) here, not to stdout
 --without-sidecar            Silently drop event/result delivery to the sidecar (also: IVCAP_WITHOUT_SIDECAR=1)
 --list-services              List the names of all registered services/tools and exit
 --print-tool-description     Print the tool description JSON and exit

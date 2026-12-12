@@ -17,9 +17,11 @@ from cachetools import TTLCache
 from fastapi import Request
 from ivcap_service import (
     EventReporter,
+    ErrorCategory,
     ExecutionError,
     JobContext,
     create_event_reporter,
+    error_from_exception,
     get_input_type,
     getLogger,
     push_result,
@@ -278,15 +280,24 @@ class Executor(Generic[T]):
                     span.record_exception(Exception("cancelled"))
                     raise
                 except Exception as ex:
-                    span.record_exception(ex)
-                    logger.error(
-                        f"while executing {job_id} - {type(ex).__name__}: {ex}"
-                    )
-                    res = ExecutionError(
-                        error=str(ex),
-                        type=type(ex).__name__,
-                        traceback=traceback.format_exc(),
-                    )
+                    res = error_from_exception(ex)
+                    if res.category == ErrorCategory.INVALID_REQUEST:
+                        # The caller's request was wrong - not a problem of this
+                        # service: no traceback, no exception event, INFO only.
+                        logger.info(f"{job_id}: input error - {ex}")
+                        span.set_status(trace.Status(trace.StatusCode.ERROR, str(ex)))
+                    else:
+                        span.record_exception(ex)
+                        logger.error(
+                            f"while executing {job_id} - {type(ex).__name__}: {ex}"
+                        )
+                        if isinstance(ex, ValueError):
+                            # Deprecated: a plain `ValueError` used to mean "bad request".
+                            logger.warning(
+                                f"{job_id}: treating {type(ex).__name__} as an invalid "
+                                "request is deprecated - raise ivcap_service.InputError instead"
+                            )
+                            res.category = ErrorCategory.INVALID_REQUEST
                 finally:
                     self.__class__._active_jobs.discard(job_id)
 

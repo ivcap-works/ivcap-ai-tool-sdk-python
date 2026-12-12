@@ -22,6 +22,9 @@ import uvicorn
 from fastapi import FastAPI, Request, Response
 from ivcap_service import (
     ExecutionError,
+    JobFileOptions,
+    add_job_file_arguments,
+    run_job_file,
     IvcapResult,
     Service,
     SidecarReporter,
@@ -72,59 +75,78 @@ def get_fast_app() -> FastAPI:
     return _app
 
 
+def run_job_file_on_tool(opts: JobFileOptions, tool: ToolDescription) -> int:
+    """Run `tool` once on the job/request described by `opts`; return the exit code.
+
+    The command line contract (`--test-file`, `--request-file`, `--result-file`,
+    exit codes, error JSON) is implemented by `ivcap_service.run_job_file`;
+    this only supplies how a lambda tool executes one job.
+
+    Args:
+        opts (JobFileOptions): what to run and where to write the result
+        tool (ToolDescription): the registered tool to execute
+
+    Returns:
+        int: process exit code (0 ok, 1 execution error, 2 invalid request)
+    """
+
+    def _execute(job: dict[str, Any]) -> Any:
+        job_id = job.get("id", "unknown_job_id")
+        ct = job["in-content-type"]
+        if ct != "application/json":
+            raise ValueError(f"cannot handle content-type '{ct}'")
+        input_model, _ = tool.input
+        if input_model is None:
+            raise ValueError(f"tool '{tool.name}' has no input model")
+        param = input_model(**job["in-content"])
+
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "scheme": "http",
+            "server": ("localhost", 8090),
+            "path": "/",
+            "query_string": b"",
+            "headers": [],
+        }
+
+        async def _run():
+            queue = await tool.executor.execute(
+                param, job_id, StarletteRequest(scope), report_result=False
+            )
+            return await queue.get()
+
+        return asyncio.run(_run())
+
+    def _render(res: Any) -> str:
+        if isinstance(res, IvcapResult):
+            content = res.content
+            try:
+                if not isinstance(content, (bytes, str)):
+                    raise ValueError("content is not in-memory")
+                return json.dumps(json.loads(content), indent=2)
+            except ValueError:
+                return content if isinstance(content, str) else str(content)
+        # by alias, so errors read `$schema` exactly as in ivcap-service
+        return res.model_dump_json(indent=2, by_alias=True)
+
+    return run_job_file(opts, _execute, render=_render)
+
+
 def run_test_file(path: str, tool: ToolDescription) -> None:
     """Run `tool` once on a job file in the ivcap-service batch format and print the result.
 
     The job file has the same shape as the ones used by ivcap-service's
-    `--test-file`: `id`, `in-content-type` and `in-content`.
+    `--test-file`: `id`, `in-content-type` and `in-content`. Exits with a
+    non-zero status if the tool reports an error.
 
     Args:
         path (str): path to the job JSON file, or `-` to read from stdin
         tool (ToolDescription): the registered tool to execute
     """
-    if path == "-":
-        job = json.load(sys.stdin)
-    else:
-        with open(path) as f:
-            job = json.load(f)
-    job_id = job.get("id", "unknown_job_id")
-    ct = job["in-content-type"]
-    if ct != "application/json":
-        raise ValueError(f"cannot handle content-type '{ct}'")
-    input_model, _ = tool.input
-    if input_model is None:
-        raise ValueError(f"tool '{tool.name}' has no input model")
-    param = input_model(**job["in-content"])
-
-    scope = {
-        "type": "http",
-        "method": "POST",
-        "scheme": "http",
-        "server": ("localhost", 8090),
-        "path": "/",
-        "query_string": b"",
-        "headers": [],
-    }
-
-    async def _execute():
-        queue = await tool.executor.execute(
-            param, job_id, StarletteRequest(scope), report_result=False
-        )
-        return await queue.get()
-
-    res = asyncio.run(_execute())
-    if isinstance(res, IvcapResult):
-        content = res.content
-        try:
-            if not isinstance(content, (bytes, str)):
-                raise ValueError("content is not in-memory")
-            print(json.dumps(json.loads(content), indent=2))
-        except ValueError:
-            print(content)
-    else:
-        print(res.model_dump_json(indent=2))
-        if isinstance(res, ExecutionError):
-            sys.exit(1)
+    code = run_job_file_on_tool(JobFileOptions(test_file=path), tool)
+    if code != 0:
+        sys.exit(code)
 
 
 # same default as uvicorn.Config.backlog
@@ -258,10 +280,9 @@ def start_lambda_server(
         help=f"Print tool description to stdout [{','.join(tool_names)}]",
     )
 
-    parser.add_argument(
-        "--test-file",
-        type=str,
-        help=(
+    add_job_file_arguments(
+        parser,
+        test_file_help=(
             "Run the first tool on a job file (ivcap-service format with 'id', "
             "'in-content-type' and 'in-content') and print the result, then exit; "
             "use '-' to read from stdin"
@@ -354,7 +375,11 @@ def start_lambda_server(
         "y",
         "on",
     )
-    sidecar_disabled = bool(args.without_sidecar or env_without_sidecar)
+    job_opts = JobFileOptions.from_args(parser, args)
+    # A plain `--request-file` run is purely local: never talk to a sidecar.
+    sidecar_disabled = bool(
+        args.without_sidecar or env_without_sidecar or job_opts.is_plain_request
+    )
     if sidecar_disabled:
         logger.info(
             "without-sidecar set - events/results will not be delivered to the sidecar"
@@ -380,8 +405,10 @@ def start_lambda_server(
 
     set_context(get_context)
 
-    if args.test_file is not None:
-        run_test_file(args.test_file, tools[0])
+    if job_opts.active:
+        code = run_job_file_on_tool(job_opts, tools[0])
+        if code != 0:
+            sys.exit(code)
         return
 
     if args.with_mcp_stdio:
