@@ -5,10 +5,12 @@
 #
 """Tests for the `on_startup` hook of start_lambda_server.
 
-These cover: the hook gating `/_healtz` while it runs, success, sync and async
-failures being captured and reported in the 503 body, and the server staying up.
+These cover: the hook gating `/_healtz` while it runs, success, and sync and
+async failures triggering shutdown with a nonzero exit status.
 """
 
+import subprocess
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -66,16 +68,6 @@ def _wait_for(client, status_code, timeout=3.0):
     return False
 
 
-def _wait_for_failed(client, timeout=3.0):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        body = client.get("/_healtz").json()
-        if body.get("startup", {}).get("status") == "failed":
-            return True
-        time.sleep(0.01)
-    return False
-
-
 def test_successful_sync_hook_makes_service_ready(harness):
     ran = []
 
@@ -105,35 +97,30 @@ def test_healtz_503_while_sync_hook_runs(harness):
         assert _wait_for(c, 200)
 
 
-def test_sync_hook_exception_is_reported_in_healtz(harness):
-    def hook():
+@pytest.mark.parametrize("async_hook", [False, True])
+def test_failed_hook_shuts_down_and_exits_nonzero(harness, monkeypatch, async_hook):
+    def sync_hook():
         raise RuntimeError("model file missing")
 
-    _start(hook)
-    app = harness.call_args[0][0]
-    with TestClient(app) as c:
-        assert _wait_for_failed(c)
-        resp = c.get("/_healtz")
-        assert resp.status_code == 503
-        startup = resp.json()["startup"]
-        assert startup["status"] == "failed"
-        assert startup["error"] == "RuntimeError: model file missing"
+    async def async_hook():
+        raise RuntimeError("model file missing")
 
+    def run(server, sockets):
+        app = harness.call_args[0][0]
+        with TestClient(app):
+            deadline = time.monotonic() + 3
+            while not server.should_exit and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert server.should_exit, "on_startup failure did not request shutdown"
 
-def test_async_hook_exception_is_reported_in_healtz(harness):
-    async def hook():
-        raise ValueError("bad weights")
-
-    _start(hook)
-    app = harness.call_args[0][0]
-    with TestClient(app) as c:
-        time.sleep(0.2)
-        resp = c.get("/_healtz")
-        assert resp.status_code == 503
-        assert resp.json()["startup"] == {
-            "status": "failed",
-            "error": "ValueError: bad weights",
-        }
+    monkeypatch.setattr(server_module.uvicorn.Server, "run", run)
+    with pytest.raises(SystemExit) as exc:
+        _start(async_hook if async_hook else sync_hook)
+    assert exc.value.code == 1
+    assert health_module.startup_state.as_dict() == {
+        "status": "failed",
+        "error": "RuntimeError: model file missing",
+    }
 
 
 def test_failed_hook_is_logged_with_traceback(harness, caplog):
@@ -150,16 +137,32 @@ def test_failed_hook_is_logged_with_traceback(harness, caplog):
     )
 
 
-def test_failed_hook_does_not_stop_server_responding(harness):
-    def hook():
-        raise RuntimeError("boom")
+def test_real_server_exits_on_startup_failure():
+    script = """
+from types import SimpleNamespace
+from ivcap_service import Service, ServiceContact
+from ivcap_lambda import server
 
-    _start(hook)
-    app = harness.call_args[0][0]
-    with TestClient(app) as c:
-        time.sleep(0.2)
-        # still answering HTTP (not a crash): a 503 with the failure, not a connection error
-        assert c.get("/_healtz").status_code == 503
+server.tools[:] = [SimpleNamespace(name="test")]
+server.service_log_config = lambda: None
+
+def fail():
+    raise RuntimeError("startup failed")
+
+server.start_lambda_server(
+    Service(name="Test", version="1.0.0", contact=ServiceContact(name="T", email="t@e.com")),
+    custom_args=lambda p: p.parse_args([
+        "--host", "127.0.0.1", "--port", "0",
+        "--without-telemetry", "--without-sidecar",
+    ]),
+    on_startup=fail,
+)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=10
+    )
+    assert result.returncode == 1, result.stderr
+    assert "on_startup failed - shutting down service" in result.stderr
 
 
 def test_sync_hook_runs_on_named_startup_thread(harness):

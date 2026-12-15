@@ -332,8 +332,8 @@ Behavior:
 
 - The hook runs once when the server starts.
 - `GET /_healtz` returns `503 Service Unavailable` until the hook completes.
-- If the hook raises, the error is logged, the service stays not ready, and
-  `/_healtz` includes the startup failure information.
+- If the hook raises, the error is logged and the server shuts down with exit
+  status 1 (so the service can be restarted or investigated).
 - Sync hooks run off the event loop so the server can keep answering `/_healtz`
   while startup work is in progress.
 

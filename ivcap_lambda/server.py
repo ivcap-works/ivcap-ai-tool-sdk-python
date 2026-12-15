@@ -196,8 +196,8 @@ def start_lambda_server(
             instrumentation. CLI flags take precedence over this parameter.
         on_startup (Optional[Callable[[], Any]], optional): sync or async callable run
             in the background once the HTTP server is up. `/_healtz` returns 503
-            until it completes. If it raises, the error is logged and the service
-            stays not ready. Not run for --test-file or --with-mcp-stdio. Defaults to None.
+            until it completes. If it raises, the error is logged and the server
+            exits with status 1. Not run for --test-file or --with-mcp-stdio. Defaults to None.
     """
     if len(tools) == 0:
         raise ValueError(
@@ -454,14 +454,15 @@ def start_lambda_server(
                 # shutdown while loading: not a failure, just stop
                 raise
             except BaseException as ex:
-                # Any error (including SystemExit/KeyboardInterrupt raised by the hook)
-                # must not take the server down silently: record it and stay not ready.
+                # A background task cannot terminate uvicorn by raising: request
+                # shutdown on the event loop and exit nonzero after server.run().
                 startup_state.status = "failed"
                 startup_state.error = describe_error(ex)
                 logger.exception(
-                    "on_startup failed - service stays not ready: %s",
+                    "on_startup failed - shutting down service: %s",
                     startup_state.error,
                 )
+                server.should_exit = True
                 return
             startup_state.status = "ready"
             logger.info("on_startup completed - service is ready")
@@ -526,6 +527,8 @@ def start_lambda_server(
 
     # Start the server on the socket bound above, so uvicorn does not bind again.
     server.run(sockets=[listen_socket])
+    if on_startup is not None and startup_state.status == "failed":
+        sys.exit(1)
 
     # uvicorn.run(app, host=args.host, port=args.port, log_config=service_log_config(), **run_opts)
 

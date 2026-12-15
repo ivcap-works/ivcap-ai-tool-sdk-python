@@ -270,7 +270,7 @@ To hold back `/_healtz` until something is ready, pass a function to `start_lamb
 start_lambda_server(service, on_startup=load_model)
 ```
 
-If it raises, the error is logged and the service stays not ready.
+If it raises, the error is logged and the server shuts down with exit status 1.
 
 ## See Also
 
